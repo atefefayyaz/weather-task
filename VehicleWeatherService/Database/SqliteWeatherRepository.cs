@@ -66,17 +66,21 @@ public sealed class SqliteWeatherRepository : IWeatherRepository
     INSERT INTO LatestWeather
     (
         Id,
-        RawJson
+        RawJson,
+        UpdatedAt
     )
     VALUES
     (
         1,
-        $rawJson
+        $rawJson,
+        $updatedAt
     )
     ON CONFLICT(Id)
     DO UPDATE SET
 
-        RawJson = excluded.RawJson
+        RawJson = excluded.RawJson,
+        UpdatedAt = excluded.UpdatedAt
+    WHERE excluded.UpdatedAt > LatestWeather.UpdatedAt;
     """;
 
 
@@ -85,9 +89,9 @@ public sealed class SqliteWeatherRepository : IWeatherRepository
             weather.RawJson);
 
 
-        //command.Parameters.AddWithValue(
-        //    "$updatedAt",
-        //    weather.UpdatedAt.ToString("O"));
+        command.Parameters.AddWithValue(
+            "$updatedAt",
+            weather.UpdatedAt.ToString("O"));
 
 
         await command.ExecuteNonQueryAsync();

@@ -108,7 +108,7 @@ public sealed class WeatherService : IWeatherService
             {
                 Id = 1,
                 RawJson = json,
-              //  UpdatedAt = DateTime.UtcNow
+                UpdatedAt = DateTime.UtcNow
             };
 
 

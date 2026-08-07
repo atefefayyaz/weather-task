@@ -29,7 +29,9 @@ public sealed class DatabaseInitializer
         (
             Id INTEGER PRIMARY KEY CHECK(Id = 1),
 
-            RawJson TEXT NOT NULL
+            RawJson TEXT NOT NULL,
+
+            UpdatedAt TEXT NOT NULL
         );
         """;
 
