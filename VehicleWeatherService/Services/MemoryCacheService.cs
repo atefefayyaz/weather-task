@@ -1,5 +1,7 @@
 ﻿using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Options;
 using VehicleWeatherService.Interfaces;
+using VehicleWeatherService.Options;
 
 namespace VehicleWeatherService.Services;
 
@@ -8,12 +10,14 @@ public sealed class MemoryCacheService : IMemoryCacheService
     private const string CacheKey = "weather_current";
 
     private readonly IMemoryCache _cache;
-
+    private readonly WeatherOptions _options;
 
     public MemoryCacheService(
-        IMemoryCache cache)
+        IMemoryCache cache,
+        IOptions<WeatherOptions> options)
     {
         _cache = cache;
+        _options = options.Value;
     }
 
     public string? Get()
@@ -27,6 +31,7 @@ public sealed class MemoryCacheService : IMemoryCacheService
             return null;
         }
     }
+
     public void Set(string json)
     {
         try
@@ -37,11 +42,13 @@ public sealed class MemoryCacheService : IMemoryCacheService
                 new MemoryCacheEntryOptions
                 {
                     AbsoluteExpirationRelativeToNow =
-                        TimeSpan.FromMinutes(5)
+                        TimeSpan.FromMinutes(
+                            _options.CacheLifetimeMinutes)
                 });
         }
         catch
         {
+            // Cache failure نباید باعث fail شدن Weather Request شود.
         }
     }
 }

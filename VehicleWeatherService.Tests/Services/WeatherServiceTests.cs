@@ -1,317 +1,271 @@
-﻿using FluentAssertions;
+﻿using Microsoft.Extensions.Options;
 using NSubstitute;
 using VehicleWeatherService.Interfaces;
-using VehicleWeatherService.Models;
+using VehicleWeatherService.Options;
 using VehicleWeatherService.Services;
 using Xunit;
+using MicrosoftOptions =
+    Microsoft.Extensions.Options.Options;
+
 
 namespace VehicleWeatherService.Tests.Services;
 
-public class WeatherServiceTests
+public sealed class WeatherServiceTests
 {
-    private readonly IWeatherRepository _repository;
     private readonly IWeatherApiClient _apiClient;
     private readonly IMemoryCacheService _cache;
+    private readonly IOptions<WeatherOptions> _options;
 
     private readonly WeatherService _service;
 
-
     public WeatherServiceTests()
     {
-        _repository = Substitute.For<IWeatherRepository>();
-        _apiClient = Substitute.For<IWeatherApiClient>();
-        _cache = Substitute.For<IMemoryCacheService>();
+        _apiClient =
+            Substitute.For<IWeatherApiClient>();
 
-        _service = new WeatherService(
-            _repository,
-            _apiClient,
-            _cache);
+        _cache =
+            Substitute.For<IMemoryCacheService>();
+
+        _options =
+            MicrosoftOptions.Create(
+                new WeatherOptions
+                {
+                    FlightTimeoutSeconds = 3
+                });
+
+        _service =
+            new WeatherService(
+                _apiClient,
+                _cache,
+                _options);
     }
 
 
     [Fact]
-    public async Task GetCurrentWeatherAsync_Should_Return_From_Cache_When_Data_Exists()
+    public async Task Concurrent_requests_should_execute_only_one_api_call()
     {
         // Arrange
 
-        var json = "{\"temperature\":25}";
+        const string expectedJson =
+            """{"temperature":25}""";
 
-        _cache.Get()
-              .Returns(json);
+        var apiCallCount = 0;
 
-
-        // Act
-
-        var result = await _service.GetCurrentWeatherAsync(
-            50.0,
-            10.0);
-
-
-        // Assert
-
-        result.Should()
-              .Be(json);
-
-
-        // API نباید صدا زده شود
-
-        await _apiClient
-            .DidNotReceive()
+        _apiClient
             .GetWeatherAsync(
                 Arg.Any<double>(),
-                Arg.Any<double>());
+                Arg.Any<double>(),
+                Arg.Any<CancellationToken>())
+            .Returns(async _ =>
+            {
+                Interlocked.Increment(
+                    ref apiCallCount);
 
+                // شبیه‌سازی API واقعی
+                await Task.Delay(500);
 
-        // Database نباید خوانده شود
-
-        await _repository
-            .DidNotReceive()
-            .GetCurrentAsync();
-
-
-        // Database نباید ذخیره شود
-
-        await _repository
-            .DidNotReceive()
-            .SaveCurrentAsync(
-                Arg.Any<WeatherRecord>());
-    }
-
-    [Fact]
-    public async Task GetCurrentWeatherAsync_Should_Get_From_Api_Save_To_Database_And_Update_Cache()
-    {
-        // Arrange
-
-        var json = "{\"temperature\":25}";
-
-
-        // Cache is empty
-        _cache.Get()
-              .Returns((string?)null);
-
-
-        // External API returns data
-        _apiClient
-            .GetWeatherAsync(50, 10)
-            .Returns(json);
-
-
+                return expectedJson;
+            });
 
         // Act
 
-        var result = await _service.GetCurrentWeatherAsync(
-            50,
-            10);
+        var tasks =
+            Enumerable
+                .Range(0, 10)
+                .Select(_ =>
+                    _service.GetCurrentWeatherAsync(
+                        35.6892,
+                        51.3890))
+                .ToArray();
 
-
+        var results =
+            await Task.WhenAll(tasks);
 
         // Assert
 
+        Assert.Equal(
+            10,
+            results.Length);
 
-        // Return value should be API response
+        Assert.All(
+            results,
+            result =>
+                Assert.Equal(
+                    expectedJson,
+                    result));
 
-        result.Should()
-              .Be(json);
-
-
-
-        // API should be called once
+        // فقط یک Flight اجرا شده
+        Assert.Equal(
+            1,
+            apiCallCount);
 
         await _apiClient
             .Received(1)
             .GetWeatherAsync(
-                50,
-                10);
+                Arg.Any<double>(),
+                Arg.Any<double>(),
+                Arg.Any<CancellationToken>());
 
-
-
-        // Data should be saved in database
-
-        await _repository
-            .Received(1)
-            .SaveCurrentAsync(
-                Arg.Any<WeatherRecord>());
-
-
-
-        // Cache should be updated
-
+        // نتیجه موفق باید در Cache ذخیره شده باشد
         _cache
             .Received(1)
-            .Set(json);
-
-
-
-        // Database should not be read
-        // because API was successful
-
-        await _repository
-            .DidNotReceive()
-            .GetCurrentAsync();
+            .Set(expectedJson);
     }
 
+
     [Fact]
-    public async Task GetCurrentWeatherAsync_Should_Return_From_Database_When_Api_Fails()
+    public async Task Failed_api_should_return_cached_value()
     {
         // Arrange
 
-        var json = "{\"temperature\":20}";
+        const string cachedJson =
+            """{"temperature":20}""";
 
-
-        // Cache خالی است
-        _cache.Get()
-              .Returns((string?)null);
-
-
-        // API خراب است
         _apiClient
-            .GetWeatherAsync(50, 10)
+            .GetWeatherAsync(
+                Arg.Any<double>(),
+                Arg.Any<double>(),
+                Arg.Any<CancellationToken>())
             .Returns((string?)null);
 
-
-        // Database آخرین داده را دارد
-        _repository
-            .GetCurrentAsync()
-            .Returns(json);
-
-
-        // Act
-
-        var result = await _service.GetCurrentWeatherAsync(
-            50,
-            10);
-
-
-        // Assert
-
-        result.Should()
-              .Be(json);
-
-
-        await _repository
-            .Received(1)
-            .GetCurrentAsync();
-
-
-        _cache
-            .Received(1)
-            .Set(json);
-    }
-
-    [Fact]
-    public async Task GetCurrentWeatherAsync_Should_Return_Null_When_No_Data_Exists()
-    {
-        // Arrange
-
-        // Cache خالی است
         _cache
             .Get()
-            .Returns((string?)null);
-
-
-        // API جواب نمی‌دهد
-        _apiClient
-            .GetWeatherAsync(50, 10)
-            .Returns((string?)null);
-
-
-        // Database هم داده ندارد
-        _repository
-            .GetCurrentAsync()
-            .Returns((string?)null);
-
-
+            .Returns(cachedJson);
 
         // Act
 
-        var result = await _service.GetCurrentWeatherAsync(
-            50,
-            10);
-
-
+        var result =
+            await _service.GetCurrentWeatherAsync(
+                35.6892,
+                51.3890);
 
         // Assert
 
-        result.Should()
-              .BeNull();
+        Assert.Equal(
+            cachedJson,
+            result);
 
-
-
-        // باید API صدا خورده باشد
-
+        // API یک بار صدا زده شده
         await _apiClient
             .Received(1)
             .GetWeatherAsync(
-                50,
-                10);
+                Arg.Any<double>(),
+                Arg.Any<double>(),
+                Arg.Any<CancellationToken>());
 
-
-
-        // باید از Database خوانده باشد
-
-        await _repository
+        // Cache فقط برای fallback خوانده شده
+        _cache
             .Received(1)
-            .GetCurrentAsync();
+            .Get();
 
-
-
-        // چون چیزی پیدا نشده، نباید Cache آپدیت شود
-
+        // چون API موفق نشده، چیزی در Cache نوشته نمی‌شود
         _cache
             .DidNotReceive()
             .Set(Arg.Any<string>());
     }
+
+
     [Fact]
-    public async Task GetCurrentWeatherAsync_Should_Call_Api_Only_Once_When_Multiple_Requests_Arrive()
+    public async Task Successful_api_should_write_result_to_cache()
     {
         // Arrange
 
-        var json = "{\"temperature\":25}";
-
-
-        string? cachedValue = null;
-
-
-        _cache
-            .Get()
-            .Returns(_ => cachedValue);
-
-
-        _cache
-            .When(x => x.Set(Arg.Any<string>()))
-            .Do(x =>
-            {
-                cachedValue = x.Arg<string>();
-            });
-
-
+        const string expectedJson =
+            """{"temperature":25}""";
 
         _apiClient
-            .GetWeatherAsync(50, 10)
-            .Returns(async _ =>
-            {
-                await Task.Delay(100);
-
-                return json;
-            });
-
-
+            .GetWeatherAsync(
+                Arg.Any<double>(),
+                Arg.Any<double>(),
+                Arg.Any<CancellationToken>())
+            .Returns(expectedJson);
 
         // Act
 
-        var tasks = Enumerable.Range(0, 10)
-            .Select(_ =>
-                _service.GetCurrentWeatherAsync(50, 10));
-
-
-        await Task.WhenAll(tasks);
-
-
+        var result =
+            await _service.GetCurrentWeatherAsync(
+                35.6892,
+                51.3890);
 
         // Assert
 
-        await _apiClient
+        Assert.Equal(
+            expectedJson,
+            result);
+
+        _cache
             .Received(1)
-            .GetWeatherAsync(50, 10);
+            .Set(expectedJson);
+
+        // در حالت موفق نباید Cache را بخواند
+        _cache
+            .DidNotReceive()
+            .Get();
+    }
+
+
+    [Fact]
+    public async Task Request_after_completed_flight_should_start_new_api_call()
+    {
+        // Arrange
+
+        const string expectedJson =
+            """{"temperature":25}""";
+
+        var apiCallCount = 0;
+
+        _apiClient
+            .GetWeatherAsync(
+                Arg.Any<double>(),
+                Arg.Any<double>(),
+                Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                Interlocked.Increment(
+                    ref apiCallCount);
+
+                return Task.FromResult<string?>(
+                    expectedJson);
+            });
+
+        // Act
+
+        var firstResult =
+            await _service.GetCurrentWeatherAsync(
+                35.6892,
+                51.3890);
+
+        var secondResult =
+            await _service.GetCurrentWeatherAsync(
+                35.6892,
+                51.3890);
+
+        // Assert
+
+        Assert.Equal(
+            expectedJson,
+            firstResult);
+
+        Assert.Equal(
+            expectedJson,
+            secondResult);
+
+        // چون Cache قبل از Flight چک نمی‌شود،
+        // درخواست دوم باید API را دوباره صدا بزند.
+        Assert.Equal(
+            2,
+            apiCallCount);
+
+        await _apiClient
+            .Received(2)
+            .GetWeatherAsync(
+                Arg.Any<double>(),
+                Arg.Any<double>(),
+                Arg.Any<CancellationToken>());
+
+        // هر دو نتیجه موفق در Cache نوشته می‌شوند
+        _cache
+            .Received(2)
+            .Set(expectedJson);
     }
 }

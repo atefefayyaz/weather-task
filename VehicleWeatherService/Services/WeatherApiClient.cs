@@ -1,4 +1,6 @@
 ﻿using Microsoft.Extensions.Options;
+using System;
+using System.Threading;
 using VehicleWeatherService.Interfaces;
 using VehicleWeatherService.Options;
 
@@ -7,7 +9,6 @@ namespace VehicleWeatherService.Services;
 public sealed class WeatherApiClient : IWeatherApiClient
 {
     private readonly HttpClient _httpClient;
-
     private readonly WeatherApiOptions _options;
 
     public WeatherApiClient(
@@ -19,31 +20,33 @@ public sealed class WeatherApiClient : IWeatherApiClient
     }
 
     public async Task<string?> GetWeatherAsync(
-    double latitude,
-    double longitude)
+        double latitude,
+        double longitude,
+        CancellationToken cancellationToken)
     {
         try
         {
             var url =
-                  $"{_options.BaseUrl}" +
-                  $"?latitude={latitude}" +
-                  $"&longitude={longitude}";
+                $"{_options.BaseUrl}" +
+                $"?latitude={latitude}" +
+                $"&longitude={longitude}";
 
-
-            var response = await _httpClient.GetAsync(url);
-
+            using var response =
+                await _httpClient.GetAsync(
+                    url,
+                    cancellationToken);
 
             if (!response.IsSuccessStatusCode)
             {
                 return null;
             }
 
-
-            return await response.Content.ReadAsStringAsync();
+            return await response.Content
+                .ReadAsStringAsync(cancellationToken);
         }
-        catch (TaskCanceledException)
+        catch (OperationCanceledException)
         {
-            // Timeout
+            // timeout
             return null;
         }
         catch

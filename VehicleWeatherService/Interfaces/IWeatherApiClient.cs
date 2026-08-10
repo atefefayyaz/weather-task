@@ -4,6 +4,6 @@
     {
         Task<string?> GetWeatherAsync(
     double latitude,
-    double longitude);
+    double longitude,CancellationToken cancellationToken);
     }
 }

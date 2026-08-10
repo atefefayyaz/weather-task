@@ -36,10 +36,11 @@ builder.Services.AddHttpClient<IWeatherApiClient, WeatherApiClient>(
 
         client.BaseAddress = new Uri(options.BaseUrl);
 
-        client.Timeout = TimeSpan.FromSeconds(3);
+        //client.Timeout = TimeSpan.FromSeconds(3);
     });
 
 var app = builder.Build();
+
 
 var initializer = app.Services
     .GetRequiredService<DatabaseInitializer>();
